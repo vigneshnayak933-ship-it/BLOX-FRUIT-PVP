@@ -14859,3 +14859,673 @@ do
         end
     end
 end
+-- ============================================================================
+-- [FINAL ADDON v15.3] VENOM/FRUIT M1 FIX + NO-EQUIP AUTO V4 (WORKS IN TRANSFORMS)
+-- + SMART AUTO V3 + EXACT FIRST-ADDON QUICK HUD POSITION & SIZE
+-- Replace any previous addon at the very bottom of your script (below SECTION 13 END)
+-- ============================================================================
+do
+    local env = getgenv()
+    if type(rawget(env, "__BFFinalAddonStop")) == "function" then
+        pcall(env.__BFFinalAddonStop)
+        env.__BFFinalAddonStop = nil
+    end
+
+    local AddonConns = {}
+    local function TrackAddonConn(conn)
+        if conn then
+            table.insert(AddonConns, conn)
+            Core.TrackConn(conn)
+        end
+        return conn
+    end
+
+    env.__BFFinalAddonStop = function()
+        for i = #AddonConns, 1, -1 do
+            pcall(function() AddonConns[i]:Disconnect() end)
+            AddonConns[i] = nil
+        end
+    end
+
+    local unpackFn            = unpack or table.unpack
+    local getconnectionsFn    = (type(getconnections) == "function") and getconnections or nil
+    local firesignalFn        = (type(firesignal) == "function") and firesignal or nil
+    local VirtualInputManager = nil
+    pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
+
+    -- ========================================================================
+    -- 1. COMPLETE BEAST / TRANSFORMATION & RACE V4 STATE DETECTORS
+    -- (Covers Tiger, Leopard, Dragon, Venom/Hydra, Kitsune, Yeti, T-Rex, Mammoth, Gas, Buddha)
+    -- ========================================================================
+    local TRANSFORM_ATTRS = {
+        "Transformed", "BeastForm", "DragonForm", "CrawlerForm", "HydraForm",
+        "VenomForm", "TigerForm", "LeopardForm", "KitsuneForm", "YetiForm",
+        "TRexForm", "MammothForm", "GasForm", "BuddhaForm", "PhoenixForm"
+    }
+
+    function Core.IsCharacterTransformed(char)
+        char = char or Core.GetCharacter(LocalPlayer)
+        if not char then return false end
+        for i = 1, #TRANSFORM_ATTRS do
+            if char:GetAttribute(TRANSFORM_ATTRS[i]) == true then
+                return true
+            end
+        end
+        for k, v in pairs(char:GetAttributes()) do
+            if v == true then
+                local kl = string.lower(tostring(k))
+                if (string.find(kl, "transform", 1, true) ~= nil
+                    or string.find(kl, "beastform", 1, true) ~= nil
+                    or string.find(kl, "hybrid", 1, true) ~= nil)
+                    and kl ~= "racetransformed"
+                then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    function Core.IsRaceV4ActiveOnChar(char)
+        char = char or Core.GetCharacter(LocalPlayer)
+        if not char then return false end
+        if char:GetAttribute("RaceTransformed") == true or LocalPlayer:GetAttribute("RaceTransformed") == true then
+            return true
+        end
+        local rt = char:FindFirstChild("RaceTransformed") or LocalPlayer:FindFirstChild("RaceTransformed")
+        if rt then
+            if rt:IsA("BoolValue") then
+                return rt.Value == true
+            elseif rt:IsA("ValueBase") then
+                return rt.Value == true or (type(rt.Value) == "number" and rt.Value > 0)
+            end
+        end
+        return false
+    end
+
+    -- ========================================================================
+    -- 2. VENOM / FRUIT M1 PERMANENT FIX — ATTACK AURA (ZERO STUCK SNAKES / ZERO LAG)
+    -- ========================================================================
+    do
+        local NON_AURA_EXACT = {
+            compass = true, chalice = true, goblet = true, torch = true,
+            fruit = true, bait = true, cup = true, tool = true,
+            awakening = true, agility = true, instinct = true
+        }
+
+        local NON_AURA_PATTERNS = {
+            " fruit", "fishing rod", "flower", "present", "gift",
+            "summon sea beast", "heavenly blood", "water body", "last resort",
+            "pan", "ladle", "spatula"
+        }
+
+        local NON_AURA_TOOLTIPS = {
+            gun = true, wear = true, jobtool = true, accessory = true
+        }
+
+        local function IsSafeAuraWeapon(myChar)
+            local tool = myChar:FindFirstChildOfClass("Tool")
+            if not tool then
+                if Core.IsCharacterTransformed(myChar) then
+                    return true, nil, true
+                end
+                return false, nil, false
+            end
+
+            local wTypeLow = string.lower(tostring(tool:GetAttribute("WeaponType") or ""))
+            local tipLow   = string.lower(tostring(tool.ToolTip or ""))
+            if NON_AURA_TOOLTIPS[wTypeLow] or NON_AURA_TOOLTIPS[tipLow] then
+                return false, tool, false
+            end
+
+            if tool:FindFirstChild("Eat") or tool:FindFirstChild("EatRemote")
+                or tool:FindFirstChild("DropRemote") or tool:FindFirstChild("FruitModel") or tool:FindFirstChild("Store")
+            then
+                return false, tool, false
+            end
+
+            local typeVal = tool:FindFirstChild("Type")
+            if typeVal and typeVal:IsA("StringValue") and string.lower(typeVal.Value) == "accessory" then
+                return false, tool, false
+            end
+
+            local lowName = string.lower(tool.Name or "")
+            if NON_AURA_EXACT[lowName] then return false, tool, false end
+            for i = 1, #NON_AURA_PATTERNS do
+                if string.find(lowName, NON_AURA_PATTERNS[i], 1, true) ~= nil then
+                    return false, tool, false
+                end
+            end
+
+            local isFruit = (
+                wTypeLow == "blox fruit" or wTypeLow == "demon fruit"
+                or tipLow == "blox fruit" or tipLow == "demon fruit"
+                or string.find(tool.Name, "-", 1, true) ~= nil
+                or tool:FindFirstChild("LeftClickRemote") ~= nil
+            )
+            return true, tool, isFruit
+        end
+
+        function Aura.ExecuteFastAttack()
+            if not Config.AttackAura or not State.IsLocalAlive or State.AutoSafeActive or AntiHacker.Active then return end
+            if Config.AntiStun and AntiStun.IsStunned then return end
+            if SilentAim and SilentAim.IsHoldingSkill and SilentAim.IsHoldingSkill() then return end
+            if SilentAim and SilentAim.IsFlightActive and SilentAim.IsFlightActive() then return end
+            if not Core.IsPlayerAlive(LocalPlayer) then return end
+
+            local myChar = Core.GetCharacter(LocalPlayer)
+            local myHrp  = Core.GetRootPart(LocalPlayer)
+            if not myChar or not myHrp then return end
+
+            local okWeapon, equippedTool, isFruitWeapon = IsSafeAuraWeapon(myChar)
+            if not okWeapon then return end
+
+            if equippedTool then
+                local holdVal = equippedTool:FindFirstChild("Holding")
+                if holdVal and holdVal:IsA("BoolValue") and holdVal.Value == true then return end
+            end
+
+            -- Yield cleanly whenever you manually click a Fruit M1 (Venom / Dragon / Kitsune)
+            local now = os.clock()
+            if isFruitWeapon and SilentAim and SilentAim.State then
+                if (now - (SilentAim.State.LastManualFruitM1Tick or 0)) < 0.85 then
+                    return
+                end
+            end
+
+            local auraReach               = math.clamp(tonumber(Config.AttackAuraRadius) or 60, 20, 62)
+            local basePart, othersEnemies = Aura.Collect360Targets(myChar, myHrp.Position, auraReach)
+            if not basePart or #othersEnemies == 0 then return end
+
+            if not State.RegisterAttack or not State.RegisterAttack.Parent
+                or not State.RegisterHit or not State.RegisterHit.Parent
+            then
+                Core.ResolveCombatNet(false)
+            end
+
+            -- Clean 360° Melee/Sword/Beast-Claw hits ONLY (NEVER blind-fires LeftClickRemote!)
+            if State.RegisterAttack then
+                pcall(function() State.RegisterAttack:FireServer(0) end)
+            end
+            if State.RegisterHit then
+                pcall(function() State.RegisterHit:FireServer(basePart, othersEnemies) end)
+            end
+
+            pcall(function()
+                local renv   = getrenv and getrenv() or _G
+                local sendFn = (renv and renv._G and renv._G.SendHitsToServer) or _G.SendHitsToServer
+                if type(sendFn) == "function" then
+                    sendFn(basePart, othersEnemies)
+                end
+            end)
+
+            if NetHitAuth.Captured and NetHitAuth.Remote and NetHitAuth.Remote.Parent then
+                local meshOrHead = basePart.Parent
+                    and (basePart.Parent:FindFirstChildWhichIsA("MeshPart") or basePart)
+                    or basePart
+                local obfArgs = {
+                    NetHitAuth.HitToken, NetHitAuth.SessionId, meshOrHead, othersEnemies,
+                    [6] = NetHitAuth.SessionHex
+                }
+                pcall(function() NetHitAuth.Remote:FireServer(unpackFn(obfArgs, 1, 6)) end)
+            end
+
+            if not isFruitWeapon then
+                local ac = Aura.ActiveController or Core.GetCombatActiveController()
+                if ac then
+                    pcall(function()
+                        ac.timeToNextAttack = 0
+                        ac.attacking        = false
+                        ac.blocking         = false
+                        ac.increment        = 3
+                        ac.hitboxMagnitude  = auraReach
+                    end)
+                end
+            end
+        end
+        Core.ExecuteFastAttack = Aura.ExecuteFastAttack
+    end
+
+    -- ========================================================================
+    -- 3. VENOM / FRUIT M1 SPAWN-ORIGIN SHIELD FOR SILENT AIM
+    -- ========================================================================
+    do
+        local Ctx = SilentAim and SilentAim._Ctx
+        if Ctx and Ctx.HookState and type(Ctx.HookState.RedirectFn) == "function" then
+            local HookState = Ctx.HookState
+            local Hooks     = Ctx.Hooks
+            local SA_State  = Ctx.SA_State
+            local SilentCfg = Ctx.SilentCfg
+            local prevRedFn = HookState.RedirectFn
+
+            local function IsFiniteVec3(v)
+                return v.X == v.X and v.Y == v.Y and v.Z == v.Z
+                    and math.abs(v.X) < 1e7 and math.abs(v.Y) < 1e7 and math.abs(v.Z) < 1e7
+            end
+
+            HookState.RedirectFn = function(selfInst, method, args, n)
+                if selfInst and selfInst.Name == "LeftClickRemote" then
+                    local now = os.clock()
+                    SA_State.LastNonFActionTick    = now
+                    SA_State.LastManualFruitM1Tick = now
+
+                    if n < 1 then return false end
+                    local a1 = args[1]
+                    if typeof(a1) ~= "Vector3" and typeof(a1) ~= "CFrame" then
+                        return false
+                    end
+
+                    if not HookState.Active or (HookState.HasCombatTool ~= true and not Config.CameraLock) then
+                        return false
+                    end
+                    if not SilentAim.IsTargetValid() or Hooks.IsBypassedActionNow() then
+                        return false
+                    end
+                    if not Config.CameraLock and not SilentCfg.AllowFruitM1 then
+                        return false
+                    end
+                    if not Hooks.IsSilentHookReady(false, false) then
+                        return false
+                    end
+
+                    local maxStuds = Core.GetEffectiveAimRange(false)
+                    if maxStuds < 1e8 and (tonumber(HookState.TargetDist) or math.huge) > (maxStuds + 14) then
+                        return false
+                    end
+
+                    local aimPos = Hooks.GetAimPosForHook(false)
+                    if not aimPos or not IsFiniteVec3(aimPos) then return false end
+
+                    local rootPos = (typeof(HookState.RootPos) == "Vector3" and HookState.RootPos ~= Vector3.zero)
+                        and HookState.RootPos
+                        or HookState.ShotOrigin
+                    if not IsFiniteVec3(rootPos) then return false end
+
+                    local aimDir = aimPos - rootPos
+                    if aimDir.Magnitude < 2.2 then return false end
+                    local aimUnit = aimDir.Unit
+
+                    local originGuardDist = Core.IsCharacterTransformed(HookState.LocalChar) and 28.0 or 18.0
+
+                    if typeof(a1) == "Vector3" then
+                        if not IsFiniteVec3(a1) then return false end
+                        local mag = a1.Magnitude
+                        if mag >= 0.94 and mag <= 1.06 then
+                            args[1] = aimUnit
+                            return true
+                        end
+                        local dFromRoot = (a1 - rootPos).Magnitude
+                        if dFromRoot >= originGuardDist and dFromRoot <= 50000 then
+                            args[1] = aimPos
+                            return true
+                        end
+                        return false
+                    elseif typeof(a1) == "CFrame" then
+                        local cfPos = a1.Position
+                        if not IsFiniteVec3(cfPos) then return false end
+                        if (aimPos - cfPos).Magnitude >= 2.2 then
+                            args[1] = CFrame.lookAt(cfPos, aimPos)
+                            return true
+                        end
+                        return false
+                    end
+                    return false
+                end
+
+                return prevRedFn(selfInst, method, args, n)
+            end
+        end
+    end
+
+    -- ========================================================================
+    -- 4. AUTO RACE V4 (ZERO TOOL SWITCH + WORKS INSIDE TIGER/VENOM/DRAGON + ANIMATIONS)
+    --    & SMART AUTO RACE V3 (COOLDOWN-AWARE + ZERO T-KEY CONFLICT)
+    -- ========================================================================
+    do
+        local V4_ATTEMPT_COOLDOWN = 2.4
+        local V3_RETRY_COOLDOWN   = 2.8
+        local V3_ACTIVE_BACKOFF   = 10.0
+
+        local lastV4AttemptTick = 0
+        local lastV3AttemptTick = 0
+        local v4TriggerInFlight = false
+
+        local function IsOurHubGui(inst)
+            return inst ~= nil and UI.ScreenGui ~= nil and inst:IsDescendantOf(UI.ScreenGui)
+        end
+
+        local function FireGuiButtonClean(btn)
+            if not btn or not btn:IsA("GuiButton") or not btn.Visible then return false end
+            local fired = false
+            if getconnectionsFn then
+                for _, sigName in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down" }) do
+                    local okS, sig = pcall(function() return btn[sigName] end)
+                    if okS and sig then
+                        local okC, conns = pcall(getconnectionsFn, sig)
+                        if okC and type(conns) == "table" and #conns > 0 then
+                            for _, c in ipairs(conns) do
+                                local okF = pcall(function() c:Fire() end)
+                                if okF then fired = true end
+                            end
+                        end
+                    end
+                end
+            end
+            if not fired and firesignalFn then
+                pcall(function() firesignalFn(btn.Activated); fired = true end)
+                pcall(function() firesignalFn(btn.MouseButton1Click); fired = true end)
+            end
+            return fired
+        end
+
+        local function CollectButtonTextLower(btn)
+            local parts = { string.lower(btn.Name or "") }
+            if btn.Parent and btn.Parent ~= game then
+                table.insert(parts, string.lower(btn.Parent.Name or ""))
+            end
+            if btn:IsA("TextButton") and btn.Text ~= "" then
+                table.insert(parts, string.lower(btn.Text))
+            end
+            for _, d in ipairs(btn:GetDescendants()) do
+                if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text ~= "" then
+                    table.insert(parts, string.lower(d.Text))
+                end
+            end
+            return table.concat(parts, " ")
+        end
+
+        local function IsButtonInsideFruitSkills(btn)
+            local cur = btn.Parent
+            while cur and cur ~= game do
+                if string.lower(cur.Name or "") == "skills" then return true end
+                cur = cur.Parent
+            end
+            return false
+        end
+
+        local function ButtonShowsActiveCooldown(btn)
+            for _, d in ipairs(btn:GetDescendants()) do
+                if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible and d.Text ~= "" then
+                    local num = tonumber(string.match(d.Text, "^%s*(%d+%.?%d*)%s*s?%s*$"))
+                    if num and num > 0.2 then return true end
+                end
+            end
+            return false
+        end
+
+        local function FindNativeRaceButton(mode)
+            local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+            if not pg then return nil end
+            local roots = {}
+            for _, gName in ipairs({ "Main", "Main (minimal)", "ContextActionGui", "TouchGui", "MobileContextButtons" }) do
+                local g = pg:FindFirstChild(gName)
+                if g then table.insert(roots, g) end
+            end
+
+            for _, root in ipairs(roots) do
+                for _, obj in ipairs(root:GetDescendants()) do
+                    if obj:IsA("GuiButton") and obj.Visible and not IsOurHubGui(obj) and not IsButtonInsideFruitSkills(obj) then
+                        local blob = CollectButtonTextLower(obj)
+                        if mode == "V4" then
+                            if string.find(blob, "awakening", 1, true)
+                                or string.find(blob, "racev4", 1, true)
+                                or string.find(blob, "race_v4", 1, true)
+                                or string.find(blob, "awaken", 1, true)
+                            then
+                                if not string.find(blob, "shop", 1, true) and not string.find(blob, "fruit", 1, true) then
+                                    return obj
+                                end
+                            end
+                        elseif mode == "V3" then
+                            if string.find(blob, "raceability", 1, true)
+                                or string.find(blob, "activateability", 1, true)
+                                or string.find(blob, "agility", 1, true)
+                                or string.find(blob, "water body", 1, true)
+                                or string.find(blob, "waterbody", 1, true)
+                                or string.find(blob, "heavenly blood", 1, true)
+                                or string.find(blob, "last resort", 1, true)
+                                or string.find(blob, "energy core", 1, true)
+                                or string.find(blob, "heightened senses", 1, true)
+                                or string.find(blob, "primordial reign", 1, true)
+                                or (string.find(blob, "race", 1, true) and string.find(blob, "ability", 1, true))
+                            then
+                                return obj
+                            end
+                        end
+                    end
+                end
+            end
+            return nil
+        end
+
+        local function IsRaceV4MeterFull(myChar)
+            local re  = myChar:FindFirstChild("RaceEnergy") or LocalPlayer:FindFirstChild("RaceEnergy")
+            local val = (re and re:IsA("ValueBase") and tonumber(re.Value))
+                or tonumber(myChar:GetAttribute("RaceEnergy"))
+                or tonumber(LocalPlayer:GetAttribute("RaceEnergy"))
+                or 0
+            return val >= 0.999
+        end
+
+        local function IsRaceV3AlreadyActive(myChar)
+            if myChar:GetAttribute("RaceAbilityActive") == true or myChar:GetAttribute("AbilityActive") == true then
+                return true
+            end
+            for _, nm in ipairs({
+                "Agility", "WaterBody", "HeavenlyBlood", "LastResort",
+                "EnergyCore", "HeightenedSenses", "PrimordialReign",
+                "RaceAbilityActive", "V3Active"
+            }) do
+                if myChar:FindFirstChild(nm) then return true end
+            end
+            return false
+        end
+
+        local function FindAwakeningRemote(myChar)
+            local bp      = LocalPlayer:FindFirstChildOfClass("Backpack")
+            local awkTool = (bp and bp:FindFirstChild("Awakening"))
+                or (myChar and myChar:FindFirstChild("Awakening"))
+                or LocalPlayer:FindFirstChild("Awakening", true)
+            if not awkTool then return nil end
+            local rf = awkTool:FindFirstChild("RemoteFunction") or awkTool:FindFirstChildWhichIsA("RemoteFunction", true)
+            if rf and rf:IsA("RemoteFunction") then return rf end
+            return nil
+        end
+
+        local function TriggerRaceV4NoEquip(myChar)
+            if v4TriggerInFlight then return end
+            v4TriggerInFlight = true
+            lastV4AttemptTick = os.clock()
+
+            task.spawn(function()
+                pcall(function()
+                    if not State.Running or not State.IsLocalAlive or Core.IsRaceV4ActiveOnChar(myChar) then
+                        return
+                    end
+
+                    -- Step 1: Fire native mobile Awakening button if visible (NO tool switch, plays animation!)
+                    local v4Btn = FindNativeRaceButton("V4")
+                    if v4Btn then
+                        FireGuiButtonClean(v4Btn)
+                        task.wait(0.18)
+                        if Core.IsRaceV4ActiveOnChar(myChar) then return end
+                    end
+
+                    -- Step 2: Try native Y keybind if not bound to TP To Target (NO tool switch, plays animation!)
+                    if VirtualInputManager and Config.Key_TPToTarget ~= Enum.KeyCode.Y then
+                        local Ctx = SilentAim and SilentAim._Ctx
+                        if Ctx and Ctx.HookState then
+                            Ctx.HookState.AbilityBypassUntil = os.clock() + 0.50
+                        end
+                        pcall(function()
+                            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Y, false, game)
+                            task.wait(0.06)
+                            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Y, false, game)
+                        end)
+                        task.wait(0.22)
+                        if Core.IsRaceV4ActiveOnChar(myChar) then return end
+                    end
+
+                    -- Step 3: Proven File 14/19 Auto V4 Remote (NEVER equips Awakening, ALWAYS pops inside
+                    -- Tiger / Venom / Dragon / Kitsune / any transformation!)
+                    local rf = FindAwakeningRemote(myChar)
+                    if rf then
+                        pcall(function() rf:InvokeServer(true) end)
+                    end
+                end)
+
+                v4TriggerInFlight = false
+            end)
+        end
+
+        local function TriggerRaceV3Smart(myChar)
+            local now = os.clock()
+            if (now - lastV3AttemptTick) < V3_RETRY_COOLDOWN then return end
+            if IsRaceV3AlreadyActive(myChar) then return end
+
+            local v3Btn = FindNativeRaceButton("V3")
+            if v3Btn and ButtonShowsActiveCooldown(v3Btn) then
+                lastV3AttemptTick = now
+                return
+            end
+
+            lastV3AttemptTick = now
+
+            local Ctx = SilentAim and SilentAim._Ctx
+            if Ctx and Ctx.HookState then
+                Ctx.HookState.AbilityBypassUntil = now + 0.35
+            end
+
+            local clickedBtn = v3Btn and FireGuiButtonClean(v3Btn) or false
+
+            if not State.CommE or not State.CommE.Parent then
+                Core.ResolveCombatNet(false)
+            end
+            if State.CommE then
+                pcall(function() State.CommE:FireServer("ActivateAbility") end)
+            end
+
+            if clickedBtn then
+                task.delay(0.45, function()
+                    if State.Running and (IsRaceV3AlreadyActive(myChar) or (v3Btn and v3Btn.Parent and ButtonShowsActiveCooldown(v3Btn))) then
+                        lastV3AttemptTick = os.clock() + (V3_ACTIVE_BACKOFF - V3_RETRY_COOLDOWN)
+                    end
+                end)
+            end
+        end
+
+        TrackAddonConn(RunService.Heartbeat:Connect(function()
+            if not State.Running then return end
+
+            local now = os.clock()
+            -- Keep Part 8's old V3/V4 timers paused so only this clean engine runs
+            State.LastRaceV3Tick = now + 1e6
+            State.LastRaceV4Tick = now + 1e6
+
+            if not State.IsLocalAlive or State.AutoSafeActive or AntiHacker.Active then return end
+            if (now - (State.LastSpawnTick or 0)) < 1.5 then return end
+
+            local myChar = Core.GetCharacter(LocalPlayer)
+            local myHum  = Core.GetHumanoid(LocalPlayer)
+            if not myChar or not myHum or myHum.Health <= 0.5 then return end
+
+            -- Auto Race V4 (Zero tool switch + works inside all transformations!)
+            if Config.RaceV4
+                and not v4TriggerInFlight
+                and (now - lastV4AttemptTick) >= V4_ATTEMPT_COOLDOWN
+                and not Core.IsRaceV4ActiveOnChar(myChar)
+                and not (SilentAim and SilentAim.IsHoldingSkill and SilentAim.IsHoldingSkill())
+                and IsRaceV4MeterFull(myChar)
+            then
+                TriggerRaceV4NoEquip(myChar)
+            end
+
+            -- Auto Race V3 (Smart cooldown + works inside all transformations!)
+            if Config.RaceV3 and (now - lastV3AttemptTick) >= V3_RETRY_COOLDOWN then
+                TriggerRaceV3Smart(myChar)
+            end
+        end))
+    end
+
+    -- ========================================================================
+    -- 5. EXACT FIRST-ADDON QUICK HUD (SIZE & DEAD-CENTER POSITION RESTORED)
+    -- ========================================================================
+    do
+        local GuiService = game:GetService("GuiService")
+        local hud        = UI.ScreenGui and UI.ScreenGui:FindFirstChild("FixedQuickHUD")
+        if hud then
+            -- Remove any accidental UIScale if present
+            local extraScale = hud:FindFirstChildOfClass("UIScale")
+            if extraScale then extraScale:Destroy() end
+
+            local camBtn  = hud:FindFirstChild("CameraLockButton")
+            local tpBtn   = hud:FindFirstChild("TPToTargetButton")
+            local BTN_W   = 104
+            local BTN_H   = 27
+            local BTN_GAP = 4
+            local TOTAL_H = (BTN_H * 2) + BTN_GAP
+
+            if camBtn then
+                camBtn.Position = UDim2.fromOffset(0, 0)
+                camBtn.Size     = UDim2.fromOffset(BTN_W, BTN_H)
+                camBtn.TextSize = 11
+            end
+            if tpBtn then
+                tpBtn.Position = UDim2.fromOffset(0, BTN_H + BTN_GAP)
+                tpBtn.Size     = UDim2.fromOffset(BTN_W, BTN_H)
+                tpBtn.TextSize = 11
+            end
+            hud.Size = UDim2.fromOffset(BTN_W, TOTAL_H)
+
+            local function GetBloxFruitsLeftIconsTopY(topBarBottom, vpY)
+                local mainGui = Core.GetMainPlayerGui()
+                if not mainGui then return math.floor(vpY * 0.375) end
+
+                local bestY = math.huge
+                for _, obj in ipairs(mainGui:GetDescendants()) do
+                    if obj:IsA("GuiButton") and obj.Visible then
+                        local sz = obj.AbsoluteSize
+                        if sz.X >= 18 and sz.X <= 72 and sz.Y >= 18 and sz.Y <= 72 then
+                            local sg      = obj:FindFirstAncestorOfClass("ScreenGui")
+                            local offsetY = (sg and sg.IgnoreGuiInset) and 0 or topBarBottom
+                            local sx      = obj.AbsolutePosition.X
+                            local sy      = obj.AbsolutePosition.Y + offsetY
+                            if sx >= 0 and sx <= 140 and sy >= (topBarBottom + 58) and sy <= (vpY * 0.56) then
+                                if sy < bestY then
+                                    bestY = sy
+                                end
+                            end
+                        end
+                    end
+                end
+
+                return (bestY < math.huge) and bestY or math.floor(vpY * 0.375)
+            end
+
+            local function PositionQuickHudMiddle()
+                if not State.Running or not hud or not hud.Parent then return end
+                pcall(function()
+                    local cam          = Workspace.CurrentCamera or Camera
+                    local vpY          = (cam and cam.ViewportSize.Y > 0) and cam.ViewportSize.Y or 360
+                    local topInset     = GuiService:GetGuiInset()
+                    local topBarBottom = math.max(math.floor(topInset.Y), 56)
+                    local bfTopY       = math.clamp(
+                        GetBloxFruitsLeftIconsTopY(topBarBottom, vpY),
+                        topBarBottom + TOTAL_H + 8,
+                        topBarBottom + 115
+                    )
+                    local targetY = math.floor(topBarBottom + ((bfTopY - topBarBottom - TOTAL_H) * 0.5))
+                    hud.Position  = UDim2.new(0, 12, 0, targetY)
+                end)
+            end
+
+            PositionQuickHudMiddle()
+            task.delay(0.6, PositionQuickHudMiddle)
+            task.delay(1.8, PositionQuickHudMiddle)
+
+            if Workspace.CurrentCamera then
+                TrackAddonConn(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(PositionQuickHudMiddle))
+            end
+        end
+    end
+end
