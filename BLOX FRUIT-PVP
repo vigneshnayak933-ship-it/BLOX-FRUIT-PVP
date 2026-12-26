@@ -14799,3 +14799,969 @@ do
         end
     end
 end
+-- ============================================================================
+-- [FINAL MASTER ADDON v15.5]
+-- 1. Transformation-Proof Auto V4 (Normal Form = Full Native Animation + Powers;
+--    Beast/Fruit Form = Pre-Cached Awakening RF Once, Zero "Untransform" Popup,
+--    Zero Double-Fire Power Glitch, Zero Tool Switching)
+-- 2. Attack Aura = Strict Melee & Sword ONLY (Never Touches Fruit M1s / Venom)
+-- 3. Venom / Fruit M1 = 100% Untouched Passthrough (Zero Stuck Snakes / Lag)
+-- 4. Smart Cooldown-Aware Auto V3 (Works Inside All Transformations)
+-- 5. Exact Compact Quick HUD Centered Between Roblox Topbar & Blox Fruits Icons
+-- Delete ALL old addons and paste ONLY this once below [SECTION 13 END]
+-- ============================================================================
+do
+    local env = getgenv()
+    for _, oldStop in ipairs({ "__BFFinalAddonStop", "__BFMasterAddonStop" }) do
+        if type(rawget(env, oldStop)) == "function" then
+            pcall(env[oldStop])
+            env[oldStop] = nil
+        end
+    end
+
+    local AddonConns = {}
+    local function TrackAddonConn(conn)
+        if conn then
+            table.insert(AddonConns, conn)
+            Core.TrackConn(conn)
+        end
+        return conn
+    end
+
+    local function StopMasterAddon()
+        for i = #AddonConns, 1, -1 do
+            pcall(function() AddonConns[i]:Disconnect() end)
+            AddonConns[i] = nil
+        end
+    end
+    env.__BFMasterAddonStop = StopMasterAddon
+
+    if type(rawget(env, "__BFHubStop")) == "function" then
+        local origHubStop = env.__BFHubStop
+        env.__BFHubStop = function(...)
+            pcall(StopMasterAddon)
+            env.__BFMasterAddonStop = nil
+            return origHubStop(...)
+        end
+    end
+
+    local unpackFn            = unpack or table.unpack
+    local getconnectionsFn    = (type(getconnections) == "function") and getconnections or nil
+    local firesignalFn        = (type(firesignal) == "function") and firesignal or nil
+    local VirtualInputManager = nil
+    pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") end)
+
+    -- ========================================================================
+    -- 1. 4-LAYER RACE V4 & FRUIT TRANSFORMATION DETECTORS (FROM DEMO)
+    -- ========================================================================
+    local FRUIT_FORM_ATTRS = {
+        "BeastForm", "TigerForm", "LeopardForm", "VenomForm", "HydraForm",
+        "DragonForm", "KitsuneForm", "YetiForm", "MammothForm", "TRexForm",
+        "BuddhaForm", "GasForm", "PhoenixForm", "CrawlerForm", "Transformed"
+    }
+
+    local FRUIT_MODEL_HINTS = {
+        "tiger", "leopard", "venom", "hydra", "dragon", "kitsune",
+        "mammoth", "yeti", "trex", "t-rex", "buddha", "phoenix", "gas"
+    }
+
+    -- Strictly checks Race V4 state ONLY (safe for both LocalPlayer and enemies!)
+    function Core.IsRaceV4ActiveOnChar(char)
+        local localChar = Core.GetCharacter(LocalPlayer)
+        char = char or localChar
+        if not char then return false end
+
+        local isLocal = (char == localChar)
+        if char:GetAttribute("RaceTransformed") == true then return true end
+        if isLocal and LocalPlayer:GetAttribute("RaceTransformed") == true then return true end
+
+        local rt = char:FindFirstChild("RaceTransformed") or (isLocal and LocalPlayer:FindFirstChild("RaceTransformed") or nil)
+        if rt then
+            if rt:IsA("BoolValue") then
+                if rt.Value == true then return true end
+            elseif rt:IsA("ValueBase") then
+                if rt.Value == true or (type(rt.Value) == "number" and rt.Value > 0) then
+                    return true
+                end
+            end
+        end
+
+        for _, child in ipairs(char:GetChildren()) do
+            local low = string.lower(child.Name or "")
+            if low == "racetransformed" or low == "v4aura" or low == "awakeningaura" then
+                return true
+            end
+        end
+        return false
+    end
+
+    function Core.IsCharacterTransformed(char)
+        char = char or Core.GetCharacter(LocalPlayer)
+        if not char then return false end
+
+        for i = 1, #FRUIT_FORM_ATTRS do
+            local v = char:GetAttribute(FRUIT_FORM_ATTRS[i])
+            if v == true or (type(v) == "string" and v ~= "") then
+                return true
+            end
+        end
+
+        for k, v in pairs(char:GetAttributes()) do
+            if v == true then
+                local kl = string.lower(tostring(k))
+                if kl ~= "racetransformed" and (
+                    string.find(kl, "transform", 1, true) ~= nil
+                    or string.find(kl, "beast", 1, true) ~= nil
+                    or string.find(kl, "hybrid", 1, true) ~= nil
+                ) then
+                    return true
+                end
+            end
+        end
+
+        local eqTool = char:FindFirstChildOfClass("Tool")
+        if eqTool then
+            local tLow = string.lower(eqTool.Name or "")
+            for i = 1, #FRUIT_MODEL_HINTS do
+                if string.find(tLow, FRUIT_MODEL_HINTS[i], 1, true) ~= nil then
+                    local hrp = char:FindFirstChild("HumanoidRootPart")
+                    local hum = char:FindFirstChildOfClass("Humanoid")
+                    if (hrp and hrp.Size.Magnitude > 5.5)
+                        or (hum and hum.HipHeight > 2.8)
+                        or char:FindFirstChild("TransformedModel")
+                        or char:FindFirstChild("BeastRig")
+                    then
+                        return true
+                    end
+                end
+            end
+        else
+            -- Full-body transformations (Dragon / Venom / Tiger / Kitsune) hide equipped tools
+            if char:FindFirstChild("LeftClickRemote", true) ~= nil then
+                return true
+            end
+        end
+
+        for _, ch in ipairs(char:GetChildren()) do
+            if (ch:IsA("Model") or ch:IsA("Folder")) and not ch:IsA("Tool") then
+                local low = string.lower(ch.Name or "")
+                for i = 1, #FRUIT_MODEL_HINTS do
+                    if string.find(low, FRUIT_MODEL_HINTS[i], 1, true) ~= nil then
+                        return true
+                    end
+                end
+            end
+        end
+
+        return false
+    end
+
+    -- ========================================================================
+    -- 2. ATTACK AURA — STRICT MELEE & SWORD ONLY (NEVER TOUCHES ANY FRUIT M1!)
+    -- ========================================================================
+    do
+        local NON_AURA_EXACT = {
+            compass = true, chalice = true, goblet = true, torch = true,
+            fruit = true, bait = true, cup = true, tool = true,
+            awakening = true, agility = true, instinct = true
+        }
+
+        local NON_AURA_PATTERNS = {
+            " fruit", "fishing rod", "flower", "present", "gift",
+            "summon sea beast", "heavenly blood", "water body", "last resort",
+            "pan", "ladle", "spatula"
+        }
+
+        local function IsStrictMeleeOrSword(myChar)
+            local tool = myChar and myChar:FindFirstChildOfClass("Tool")
+            if not tool then return false, nil end
+
+            local wTypeLow = string.lower(tostring(tool:GetAttribute("WeaponType") or ""))
+            local tipLow   = string.lower(tostring(tool.ToolTip or ""))
+
+            if wTypeLow == "blox fruit" or wTypeLow == "demon fruit" or wTypeLow == "fruit"
+                or tipLow == "blox fruit" or tipLow == "demon fruit" or tipLow == "fruit"
+                or wTypeLow == "gun" or tipLow == "gun"
+                or wTypeLow == "wear" or tipLow == "wear"
+                or wTypeLow == "accessory" or tipLow == "accessory"
+                or wTypeLow == "jobtool" or tipLow == "jobtool"
+            then
+                return false, nil
+            end
+
+            if tool:FindFirstChild("LeftClickRemote", true)
+                or tool:FindFirstChild("AwakenedMoves")
+                or tool:FindFirstChild("FruitModel")
+                or tool:FindFirstChild("Eat")
+                or tool:FindFirstChild("EatRemote")
+                or tool:FindFirstChild("DropRemote")
+                or tool:FindFirstChild("Store")
+                or string.find(tool.Name, "-", 1, true) ~= nil
+            then
+                return false, nil
+            end
+
+            local typeVal = tool:FindFirstChild("Type")
+            if typeVal and typeVal:IsA("StringValue") then
+                local tvLow = string.lower(typeVal.Value)
+                if tvLow ~= "melee" and tvLow ~= "sword" then
+                    return false, nil
+                end
+            end
+
+            local lowName = string.lower(tool.Name or "")
+            if NON_AURA_EXACT[lowName] then return false, nil end
+            for i = 1, #NON_AURA_PATTERNS do
+                if string.find(lowName, NON_AURA_PATTERNS[i], 1, true) ~= nil then
+                    return false, nil
+                end
+            end
+
+            if wTypeLow == "melee" or wTypeLow == "sword" or tipLow == "melee" or tipLow == "sword" then
+                return true, tool
+            end
+
+            if SilentAim and SilentAim.BF and type(SilentAim.BF.LookupWeaponData) == "function" then
+                local data = SilentAim.BF.LookupWeaponData(tool)
+                if type(data) == "table" and (data.WeaponType == "Melee" or data.WeaponType == "Sword") then
+                    return true, tool
+                end
+            end
+
+            return false, nil
+        end
+
+        function Aura.ExecuteFastAttack()
+            if not Config.AttackAura or not State.IsLocalAlive or State.AutoSafeActive or AntiHacker.Active then return end
+            if Config.AntiStun and AntiStun.IsStunned then return end
+            if SilentAim and SilentAim.IsHoldingSkill and SilentAim.IsHoldingSkill() then return end
+            if SilentAim and SilentAim.IsFlightActive and SilentAim.IsFlightActive() then return end
+            if not Core.IsPlayerAlive(LocalPlayer) then return end
+
+            local myChar = Core.GetCharacter(LocalPlayer)
+            local myHrp  = Core.GetRootPart(LocalPlayer)
+            if not myChar or not myHrp then return end
+
+            local okWeapon, equippedTool = IsStrictMeleeOrSword(myChar)
+            if not okWeapon or not equippedTool then return end
+
+            local holdVal = equippedTool:FindFirstChild("Holding")
+            if holdVal and holdVal:IsA("BoolValue") and holdVal.Value == true then return end
+
+            local auraReach               = math.clamp(tonumber(Config.AttackAuraRadius) or 60, 20, 62)
+            local basePart, othersEnemies = Aura.Collect360Targets(myChar, myHrp.Position, auraReach)
+            if not basePart or #othersEnemies == 0 then return end
+
+            if not State.RegisterAttack or not State.RegisterAttack.Parent
+                or not State.RegisterHit or not State.RegisterHit.Parent
+            then
+                Core.ResolveCombatNet(false)
+            end
+
+            if State.RegisterAttack then
+                pcall(function() State.RegisterAttack:FireServer(0) end)
+            end
+            if State.RegisterHit then
+                pcall(function() State.RegisterHit:FireServer(basePart, othersEnemies) end)
+            end
+
+            pcall(function()
+                local renv   = getrenv and getrenv() or _G
+                local sendFn = (renv and renv._G and renv._G.SendHitsToServer) or _G.SendHitsToServer
+                if type(sendFn) == "function" then
+                    sendFn(basePart, othersEnemies)
+                end
+            end)
+
+            if NetHitAuth.Captured and NetHitAuth.Remote and NetHitAuth.Remote.Parent then
+                local meshOrHead = basePart.Parent
+                    and (basePart.Parent:FindFirstChildWhichIsA("MeshPart") or basePart)
+                    or basePart
+                local obfArgs = {
+                    NetHitAuth.HitToken, NetHitAuth.SessionId, meshOrHead, othersEnemies,
+                    [6] = NetHitAuth.SessionHex
+                }
+                pcall(function() NetHitAuth.Remote:FireServer(unpackFn(obfArgs, 1, 6)) end)
+            end
+
+            local ac = Aura.ActiveController or Core.GetCombatActiveController()
+            if ac then
+                pcall(function()
+                    ac.timeToNextAttack = 0
+                    ac.attacking        = false
+                    ac.blocking         = false
+                    ac.increment        = 3
+                    ac.hitboxMagnitude  = auraReach
+                end)
+            end
+        end
+        Core.ExecuteFastAttack = Aura.ExecuteFastAttack
+    end
+
+    -- ========================================================================
+    -- 3. VENOM / FRUIT M1 ZERO-GLITCH PASSTHROUGH (ZERO STUCK SNAKES / LAG)
+    -- ========================================================================
+    do
+        local Ctx = SilentAim and SilentAim._Ctx
+        if Ctx and Ctx.HookState and type(Ctx.HookState.RedirectFn) == "function" then
+            local HookState = Ctx.HookState
+            local SA_State  = Ctx.SA_State
+            local prevRedFn = HookState.RedirectFn
+
+            HookState.RedirectFn = function(selfInst, method, args, n)
+                if selfInst and selfInst.Name == "LeftClickRemote" then
+                    local now = os.clock()
+                    SA_State.LastNonFActionTick    = now
+                    SA_State.LastManualFruitM1Tick = now
+                    return false
+                end
+                return prevRedFn(selfInst, method, args, n)
+            end
+
+            if type(SilentAim.AlignSkillToTarget) == "function" then
+                local prevAlign = SilentAim.AlignSkillToTarget
+                SilentAim.AlignSkillToTarget = function(...)
+                    if HookState.ToolKind == "Fruit"
+                        and (os.clock() - (SA_State.LastManualFruitM1Tick or 0)) < 0.45
+                    then
+                        return
+                    end
+                    return prevAlign(...)
+                end
+            end
+        end
+    end
+
+    -- ========================================================================
+    -- 4. TRANSFORMATION-PROOF AUTO RACE V4 + SMART AUTO RACE V3
+    -- - Pre-caches Awakening Tool & RemoteFunction BEFORE you transform!
+    -- - 4-Layer Race Energy Reader (Char + Attrs + UI.RaceEnergy Bar + Tool).
+    -- - Inside Transform (Tiger/Venom/Dragon/etc.): Fires Cached RF ONCE cleanly
+    --   (no "untransform" notification, no tool switch, no double-fire power bug!).
+    -- - Normal Form: Fires Native Y / Mobile Button / InputBegan with 1.1s wait
+    --   (Full V4 animation + 100% V4 powers + zero tool switch!).
+    -- ========================================================================
+    do
+        local V4_POLL_INTERVAL  = 0.18
+        local V4_RETRY_COOLDOWN = 3.2
+        local V3_RETRY_COOLDOWN = 2.8
+        local V3_ACTIVE_BACKOFF = 10.0
+
+        local CachedAwkTool    = nil
+        local CachedAwkRF      = nil
+        local CachedAwkRE      = nil
+        local CachedNetAwkRems = {}
+        local lastPollTick     = 0
+        local lastV4Attempt    = 0
+        local lastV3Attempt    = 0
+        local v4InFlight       = false
+
+        local function IsOurHubGui(inst)
+            return inst ~= nil and UI.ScreenGui ~= nil and inst:IsDescendantOf(UI.ScreenGui)
+        end
+
+        local function IsAwakeningToolName(name)
+            local low = string.lower(tostring(name or ""))
+            return low == "awakening" or string.find(low, "awakening", 1, true) ~= nil
+        end
+
+        local function CacheAwakeningTool(tool)
+            if not tool then return end
+            CachedAwkTool = tool
+            local rf = tool:FindFirstChild("RemoteFunction") or tool:FindFirstChildWhichIsA("RemoteFunction", true)
+            if rf and rf:IsA("RemoteFunction") then CachedAwkRF = rf end
+            local re = tool:FindFirstChild("RemoteEvent") or tool:FindFirstChildWhichIsA("RemoteEvent", true)
+            if re and re:IsA("RemoteEvent") then CachedAwkRE = re end
+        end
+
+        local function FindAndCacheAwakeningTool(char)
+            char = char or Core.GetCharacter(LocalPlayer)
+            if char then
+                local t = char:FindFirstChild("Awakening")
+                if t and t:IsA("Tool") then CacheAwakeningTool(t); return t end
+                for _, ch in ipairs(char:GetChildren()) do
+                    if ch:IsA("Tool") and IsAwakeningToolName(ch.Name) then
+                        CacheAwakeningTool(ch); return ch
+                    end
+                end
+            end
+            local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+            if bp then
+                local t = bp:FindFirstChild("Awakening")
+                if t and t:IsA("Tool") then CacheAwakeningTool(t); return t end
+                for _, ch in ipairs(bp:GetChildren()) do
+                    if ch:IsA("Tool") and IsAwakeningToolName(ch.Name) then
+                        CacheAwakeningTool(ch); return ch
+                    end
+                end
+            end
+            if CachedAwkTool and CachedAwkTool.Parent then
+                CacheAwakeningTool(CachedAwkTool)
+                return CachedAwkTool
+            end
+            return nil
+        end
+
+        local function ScanNetAwakeningRemotes()
+            table.clear(CachedNetAwkRems)
+            pcall(function()
+                local modules = ReplicatedStorage:FindFirstChild("Modules")
+                local net     = (modules and modules:FindFirstChild("Net")) or ReplicatedStorage:FindFirstChild("Net")
+                if net then
+                    for _, ch in ipairs(net:GetChildren()) do
+                        if ch:IsA("RemoteEvent") or ch:IsA("RemoteFunction") then
+                            local low = string.lower(ch.Name)
+                            if string.find(low, "awak", 1, true) or string.find(low, "racev4", 1, true) then
+                                table.insert(CachedNetAwkRems, ch)
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+        ScanNetAwakeningRemotes()
+
+        -- Pre-cache Awakening BEFORE player ever transforms!
+        local function AttachAwkWatchers(char)
+            if not char or not State.Running then return end
+            FindAndCacheAwakeningTool(char)
+            TrackAddonConn(char.ChildAdded:Connect(function(ch)
+                if State.Running and ch:IsA("Tool") and IsAwakeningToolName(ch.Name) then
+                    CacheAwakeningTool(ch)
+                end
+            end))
+            task.spawn(function()
+                local bp = LocalPlayer:FindFirstChildOfClass("Backpack") or LocalPlayer:WaitForChild("Backpack", 10)
+                if not bp or not State.Running then return end
+                local existing = bp:FindFirstChild("Awakening")
+                if existing then CacheAwakeningTool(existing) end
+                TrackAddonConn(bp.ChildAdded:Connect(function(ch)
+                    if State.Running and ch:IsA("Tool") and IsAwakeningToolName(ch.Name) then
+                        CacheAwakeningTool(ch)
+                    end
+                end))
+            end)
+        end
+
+        if Core.GetCharacter(LocalPlayer) then
+            AttachAwkWatchers(Core.GetCharacter(LocalPlayer))
+        end
+        TrackAddonConn(LocalPlayer.CharacterAdded:Connect(function(newChar)
+            task.wait(0.25)
+            if State.Running then AttachAwkWatchers(newChar) end
+        end))
+
+        -- 4-Layer Race Energy Reader (0..100%)
+        local function NormalizeEnergy(val)
+            local n = tonumber(val)
+            if not n or n ~= n then return nil end
+            if n <= 0 then return 0 end
+            if n <= 1.05 then return math.clamp(n * 100, 0, 100) end
+            return math.clamp(n, 0, 100)
+        end
+
+        local function ReadRaceEnergyPct(char)
+            local bestPct = 0
+            local function consider(v)
+                local p = NormalizeEnergy(v)
+                if p and p > bestPct then bestPct = p end
+            end
+
+            if char then
+                local reObj = char:FindFirstChild("RaceEnergy")
+                if reObj and reObj:IsA("ValueBase") then consider(reObj.Value) end
+                local aChar = char:GetAttribute("RaceEnergy")
+                if aChar ~= nil then consider(aChar) end
+            end
+
+            local aPlr = LocalPlayer:GetAttribute("RaceEnergy")
+            if aPlr ~= nil then consider(aPlr) end
+
+            -- Layer 3: Live UI RaceEnergy bar (works reliably inside Tiger / Venom / Dragon!)
+            pcall(function()
+                local mainGui = Core.GetMainPlayerGui()
+                local reFrame = mainGui and mainGui:FindFirstChild("RaceEnergy", true)
+                if reFrame and reFrame:IsA("GuiObject") and reFrame.Visible then
+                    local bar = reFrame:FindFirstChild("Meter", true)
+                        or reFrame:FindFirstChild("Fill", true)
+                        or reFrame:FindFirstChild("Bar", true)
+                        or reFrame:FindFirstChild("Progress", true)
+                    if bar and bar:IsA("GuiObject") then
+                        local frac = bar.Size.X.Scale
+                        if bar.Parent and bar.Parent:IsA("GuiObject") and bar.Parent.AbsoluteSize.X > 10 then
+                            local rX = bar.AbsoluteSize.X / bar.Parent.AbsoluteSize.X
+                            if rX > 0 and rX <= 1.05 then frac = math.max(frac, rX) end
+                        end
+                        if bar.Size.X.Scale <= 0.01 and bar.Size.Y.Scale > 0.01 and bar.Size.Y.Scale <= 1.05 then
+                            frac = bar.Size.Y.Scale
+                        end
+                        consider(frac)
+                    end
+                    for _, d in ipairs(reFrame:GetDescendants()) do
+                        if d:IsA("TextLabel") and d.Visible and d.Text ~= "" then
+                            local low = string.lower(d.Text)
+                            if string.find(low, "max", 1, true) or string.find(low, "ready", 1, true) or string.find(low, "100%", 1, true) then
+                                consider(100)
+                                break
+                            end
+                        end
+                    end
+                end
+            end)
+
+            -- Layer 4: Awakening tool internal Energy/Ready value
+            local awkTool = FindAndCacheAwakeningTool(char)
+            if awkTool then
+                for _, vName in ipairs({ "Energy", "RaceEnergy", "Charge", "Ready" }) do
+                    local vObj = awkTool:FindFirstChild(vName)
+                    if vObj and vObj:IsA("ValueBase") then
+                        if vObj.Value == true then consider(100)
+                        elseif type(vObj.Value) == "number" then consider(vObj.Value) end
+                    end
+                end
+            end
+
+            return bestPct
+        end
+
+        local function DidV4Start(char)
+            if not State.Running or not State.IsLocalAlive then return true end
+            if Core.IsRaceV4ActiveOnChar(char) then return true end
+            if ReadRaceEnergyPct(char) < 96.0 then return true end
+            return false
+        end
+
+        local function WaitForV4Confirmation(char, timeoutSec)
+            local deadline = os.clock() + (timeoutSec or 1.1)
+            while os.clock() < deadline do
+                if DidV4Start(char) then return true end
+                task.wait(0.12)
+            end
+            return DidV4Start(char)
+        end
+
+        local function GetConnScript(conn)
+            local okFn, fn = pcall(function() return conn.Function end)
+            if not okFn or type(fn) ~= "function" then return nil end
+            local okE, fEnv = pcall(getfenv, fn)
+            if okE and type(fEnv) == "table" and typeof(fEnv.script) == "Instance" then
+                return fEnv.script
+            end
+            return nil
+        end
+
+        local function ScriptBelongsToAwakening(scr, awkTool)
+            if not scr then return false end
+            if awkTool and (scr == awkTool or scr:IsDescendantOf(awkTool)) then return true end
+            local cur = scr
+            for _ = 1, 4 do
+                if not cur or cur == game then break end
+                local low = string.lower(cur.Name or "")
+                if string.find(low, "awaken", 1, true) or string.find(low, "racev4", 1, true) then
+                    return true
+                end
+                cur = cur.Parent
+            end
+            return false
+        end
+
+        local function CollectButtonTextLower(btn)
+            local parts = { string.lower(btn.Name or "") }
+            if btn.Parent and btn.Parent ~= game then
+                table.insert(parts, string.lower(btn.Parent.Name or ""))
+            end
+            if btn:IsA("TextButton") and btn.Text ~= "" then
+                table.insert(parts, string.lower(btn.Text))
+            end
+            for _, d in ipairs(btn:GetDescendants()) do
+                if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text ~= "" then
+                    table.insert(parts, string.lower(d.Text))
+                end
+            end
+            return table.concat(parts, " ")
+        end
+
+        local function IsButtonInsideFruitSkills(btn)
+            local cur = btn.Parent
+            while cur and cur ~= game do
+                if string.lower(cur.Name or "") == "skills" then return true end
+                cur = cur.Parent
+            end
+            return false
+        end
+
+        local function ButtonShowsActiveCooldown(btn)
+            for _, d in ipairs(btn:GetDescendants()) do
+                if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible and d.Text ~= "" then
+                    local num = tonumber(string.match(d.Text, "^%s*(%d+%.?%d*)%s*s?%s*$"))
+                    if num and num > 0.2 then return true end
+                end
+            end
+            return false
+        end
+
+        local function FireGuiButtonClean(btn)
+            if not btn or not btn:IsA("GuiButton") or not btn.Visible then return false end
+            local fired = false
+            if getconnectionsFn then
+                for _, sigName in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down" }) do
+                    local okS, sig = pcall(function() return btn[sigName] end)
+                    if okS and sig then
+                        local okC, conns = pcall(getconnectionsFn, sig)
+                        if okC and type(conns) == "table" and #conns > 0 then
+                            for _, c in ipairs(conns) do
+                                local okF = pcall(function()
+                                    if type(c.Fire) == "function" then c:Fire()
+                                    elseif type(c.Function) == "function" then c.Function() end
+                                end)
+                                if okF then fired = true end
+                            end
+                        end
+                    end
+                end
+            end
+            if not fired and firesignalFn then
+                pcall(function() firesignalFn(btn.Activated); fired = true end)
+                pcall(function() firesignalFn(btn.MouseButton1Click); fired = true end)
+            end
+            return fired
+        end
+
+        local function FindNativeRaceButton(mode, awkTool)
+            local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+            if not pg then return nil end
+
+            for _, rootName in ipairs({ "MobileContextButtons", "ContextActionGui", "Main", "Main (minimal)", "TouchGui" }) do
+                local root = pg:FindFirstChild(rootName)
+                if root then
+                    for _, obj in ipairs(root:GetDescendants()) do
+                        if obj:IsA("GuiButton") and obj.Visible and not IsOurHubGui(obj) and not IsButtonInsideFruitSkills(obj) then
+                            local blob = CollectButtonTextLower(obj)
+                            if mode == "V4" then
+                                local byName = (
+                                    string.find(blob, "awakening", 1, true)
+                                    or string.find(blob, "racev4", 1, true)
+                                    or string.find(blob, "raceenergy", 1, true)
+                                ) and not string.find(blob, "shop", 1, true) and not string.find(blob, "fruit", 1, true)
+
+                                local cleanN = string.lower(string.gsub(obj.Name or "", "%s+", ""))
+                                local cleanT = obj:IsA("TextButton") and string.lower(string.gsub(obj.Text or "", "%s+", "")) or ""
+                                if byName or cleanN == "y" or cleanN == "key_y" or cleanT == "y" or cleanT == "v4" then
+                                    return obj
+                                end
+                            elseif mode == "V3" then
+                                if string.find(blob, "raceability", 1, true)
+                                    or string.find(blob, "activateability", 1, true)
+                                    or string.find(blob, "agility", 1, true)
+                                    or string.find(blob, "water body", 1, true)
+                                    or string.find(blob, "waterbody", 1, true)
+                                    or string.find(blob, "heavenly blood", 1, true)
+                                    or string.find(blob, "last resort", 1, true)
+                                    or string.find(blob, "energy core", 1, true)
+                                    or string.find(blob, "heightened senses", 1, true)
+                                    or string.find(blob, "primordial reign", 1, true)
+                                    or (string.find(blob, "race", 1, true) and string.find(blob, "ability", 1, true))
+                                then
+                                    return obj
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            return nil
+        end
+
+        local function FireAwakeningRFOnce(char)
+            local tool = FindAndCacheAwakeningTool(char)
+            local rf   = (tool and (tool:FindFirstChild("RemoteFunction") or tool:FindFirstChildWhichIsA("RemoteFunction", true)))
+                or CachedAwkRF
+            local re   = (tool and (tool:FindFirstChild("RemoteEvent") or tool:FindFirstChildWhichIsA("RemoteEvent", true)))
+                or CachedAwkRE
+
+            if rf and rf.Parent then
+                task.spawn(function()
+                    local ok, res = pcall(function() return rf:InvokeServer(true) end)
+                    if not ok then
+                        pcall(function() rf:InvokeServer() end)
+                    elseif res == false then
+                        pcall(function() rf:InvokeServer("Activate") end)
+                    end
+                end)
+                return true
+            end
+
+            if re and re.Parent then
+                pcall(function() re:FireServer(true) end)
+                return true
+            end
+
+            -- Net / CommE fallback ONLY if tool RF/RE wasn't found
+            for _, rem in ipairs(CachedNetAwkRems) do
+                if rem and rem.Parent then
+                    if rem:IsA("RemoteEvent") then
+                        pcall(function() rem:FireServer(true) end)
+                        return true
+                    elseif rem:IsA("RemoteFunction") then
+                        task.spawn(function() pcall(function() rem:InvokeServer(true) end) end)
+                        return true
+                    end
+                end
+            end
+
+            return false
+        end
+
+        local function FireAwakeningInputBegan(awkTool)
+            if not getconnectionsFn then return false end
+            local okC, conns = pcall(getconnectionsFn, UserInputService.InputBegan)
+            if not okC or type(conns) ~= "table" then return false end
+            local fakeInput = {
+                KeyCode        = Enum.KeyCode.Y,
+                UserInputType  = Enum.UserInputType.Keyboard,
+                UserInputState = Enum.UserInputState.Begin,
+                Position       = Vector3.zero,
+                Delta          = Vector3.zero
+            }
+            local fired = false
+            for _, c in ipairs(conns) do
+                if ScriptBelongsToAwakening(GetConnScript(c), awkTool) then
+                    local okF = pcall(function() c:Fire(fakeInput, false) end)
+                    if okF then fired = true end
+                end
+            end
+            return fired
+        end
+
+        local function PopRaceV4Smart(myChar)
+            if v4InFlight then return end
+            v4InFlight    = true
+            lastV4Attempt = os.clock()
+
+            task.spawn(function()
+                pcall(function()
+                    if DidV4Start(myChar) then return end
+
+                    local isTransformed = Core.IsCharacterTransformed(myChar)
+                    local awkTool       = FindAndCacheAwakeningTool(myChar)
+
+                    local Ctx = SilentAim and SilentAim._Ctx
+                    if Ctx and Ctx.HookState then
+                        Ctx.HookState.AbilityBypassUntil = os.clock() + 0.85
+                    end
+
+                    -- ========================================================
+                    -- PATH A: INSIDE FRUIT TRANSFORMATION (Tiger, Venom, Dragon, Kitsune, etc.)
+                    -- Skip Y key completely (avoids Blox Fruits' "untransform to use V4" popup!)
+                    -- Fire pre-cached Awakening RF ONCE cleanly and wait for server confirm.
+                    -- ========================================================
+                    if isTransformed then
+                        if FireAwakeningRFOnce(myChar) then
+                            WaitForV4Confirmation(myChar, 2.2)
+                        end
+                        return
+                    end
+
+                    -- ========================================================
+                    -- PATH B: NORMAL FORM (UNTRANSFORMED)
+                    -- Runs Blox Fruits' real native client V4 handler first ->
+                    -- FULL V4 ANIMATION + ALL V4 POWERS + ZERO TOOL SWITCH!
+                    -- ========================================================
+                    -- Tier 1: Native Y key press (if not bound to TP To Target)
+                    if VirtualInputManager and Config.Key_TPToTarget ~= Enum.KeyCode.Y and UserInputService:GetFocusedTextBox() == nil then
+                        pcall(function()
+                            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Y, false, game)
+                            task.wait(0.07)
+                            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Y, false, game)
+                        end)
+                        if WaitForV4Confirmation(myChar, 1.15) then return end
+                    end
+
+                    -- Tier 2: Native Mobile / HUD Awakening button
+                    local v4Btn = FindNativeRaceButton("V4", awkTool)
+                    if v4Btn and FireGuiButtonClean(v4Btn) then
+                        if WaitForV4Confirmation(myChar, 1.15) then return end
+                    end
+
+                    -- Tier 3: Direct Awakening LocalScript InputBegan (KeyCode.Y)
+                    if FireAwakeningInputBegan(awkTool) then
+                        if WaitForV4Confirmation(myChar, 1.15) then return end
+                    end
+
+                    -- Tier 4: Final fallback ONLY if executor blocks native client triggers
+                    if FireAwakeningRFOnce(myChar) then
+                        WaitForV4Confirmation(myChar, 2.0)
+                    end
+                end)
+
+                v4InFlight = false
+            end)
+        end
+
+        local function IsRaceV3AlreadyActive(myChar)
+            if myChar:GetAttribute("RaceAbilityActive") == true or myChar:GetAttribute("AbilityActive") == true then
+                return true
+            end
+            for _, nm in ipairs({
+                "Agility", "WaterBody", "HeavenlyBlood", "LastResort",
+                "EnergyCore", "HeightenedSenses", "PrimordialReign",
+                "RaceAbilityActive", "V3Active"
+            }) do
+                if myChar:FindFirstChild(nm) then return true end
+            end
+            return false
+        end
+
+        local function PopRaceV3Smart(myChar)
+            local now = os.clock()
+            if (now - lastV3Attempt) < V3_RETRY_COOLDOWN then return end
+            if IsRaceV3AlreadyActive(myChar) then return end
+
+            local v3Btn = FindNativeRaceButton("V3", nil)
+            if v3Btn and ButtonShowsActiveCooldown(v3Btn) then
+                lastV3Attempt = now
+                return
+            end
+
+            lastV3Attempt = now
+
+            local Ctx = SilentAim and SilentAim._Ctx
+            if Ctx and Ctx.HookState then
+                Ctx.HookState.AbilityBypassUntil = now + 0.35
+            end
+
+            local clickedBtn = v3Btn and FireGuiButtonClean(v3Btn) or false
+
+            if not State.CommE or not State.CommE.Parent then
+                Core.ResolveCombatNet(false)
+            end
+            if State.CommE then
+                pcall(function() State.CommE:FireServer("ActivateAbility") end)
+            end
+
+            if clickedBtn then
+                task.delay(0.45, function()
+                    if State.Running and (IsRaceV3AlreadyActive(myChar) or (v3Btn and v3Btn.Parent and ButtonShowsActiveCooldown(v3Btn))) then
+                        lastV3Attempt = os.clock() + (V3_ACTIVE_BACKOFF - V3_RETRY_COOLDOWN)
+                    end
+                end)
+            end
+        end
+
+        TrackAddonConn(RunService.Heartbeat:Connect(function()
+            if not State.Running then return end
+
+            local now = os.clock()
+            -- Permanently pause Part 8's old V3 & V4 blocks so there is zero double-firing
+            State.LastRaceV3Tick = now + 1e6
+            State.LastRaceV4Tick = now + 1e6
+
+            if (now - lastPollTick) < V4_POLL_INTERVAL then return end
+            lastPollTick = now
+
+            if not State.IsLocalAlive or State.AutoSafeActive or AntiHacker.Active then return end
+            if (now - (State.LastSpawnTick or 0)) < 1.5 then return end
+
+            local myChar = Core.GetCharacter(LocalPlayer)
+            local myHum  = Core.GetHumanoid(LocalPlayer)
+            if not myChar or not myHum or myHum.Health <= 0.5 then return end
+
+            -- Continuously keep Awakening RF cached BEFORE any transformation
+            FindAndCacheAwakeningTool(myChar)
+
+            -- Transformation-Proof Auto Race V4
+            if Config.RaceV4
+                and not v4InFlight
+                and (now - lastV4Attempt) >= V4_RETRY_COOLDOWN
+                and not Core.IsRaceV4ActiveOnChar(myChar)
+                and not (SilentAim and SilentAim.IsHoldingSkill and SilentAim.IsHoldingSkill())
+                and ReadRaceEnergyPct(myChar) >= 99.0
+            then
+                PopRaceV4Smart(myChar)
+            end
+
+            -- Smart Auto Race V3
+            if Config.RaceV3 and (now - lastV3Attempt) >= V3_RETRY_COOLDOWN then
+                PopRaceV3Smart(myChar)
+            end
+        end))
+    end
+
+    -- ========================================================================
+    -- 5. EXACT COMPACT QUICK HUD CENTERED BETWEEN ROBLOX TOPBAR & BLOX FRUITS ICONS
+    -- ========================================================================
+    do
+        local GuiService = game:GetService("GuiService")
+        local hud        = UI.ScreenGui and UI.ScreenGui:FindFirstChild("FixedQuickHUD")
+        if hud then
+            local extraScale = hud:FindFirstChildOfClass("UIScale")
+            if extraScale then extraScale:Destroy() end
+
+            local camBtn  = hud:FindFirstChild("CameraLockButton")
+            local tpBtn   = hud:FindFirstChild("TPToTargetButton")
+            local BTN_W   = 104
+            local BTN_H   = 27
+            local BTN_GAP = 4
+            local TOTAL_H = (BTN_H * 2) + BTN_GAP
+
+            if camBtn then
+                camBtn.Position = UDim2.fromOffset(0, 0)
+                camBtn.Size     = UDim2.fromOffset(BTN_W, BTN_H)
+                camBtn.TextSize = 11
+            end
+            if tpBtn then
+                tpBtn.Position = UDim2.fromOffset(0, BTN_H + BTN_GAP)
+                tpBtn.Size     = UDim2.fromOffset(BTN_W, BTN_H)
+                tpBtn.TextSize = 11
+            end
+            hud.Size = UDim2.fromOffset(BTN_W, TOTAL_H)
+
+            local function GetBloxFruitsLeftIconsTopY(topBarBottom, vpY)
+                local mainGui = Core.GetMainPlayerGui()
+                if not mainGui then return math.floor(vpY * 0.375) end
+
+                local bestY = math.huge
+                for _, obj in ipairs(mainGui:GetDescendants()) do
+                    if obj:IsA("GuiButton") and obj.Visible then
+                        local sz = obj.AbsoluteSize
+                        if sz.X >= 18 and sz.X <= 72 and sz.Y >= 18 and sz.Y <= 72 then
+                            local sg      = obj:FindFirstAncestorOfClass("ScreenGui")
+                            local offsetY = (sg and sg.IgnoreGuiInset) and 0 or topBarBottom
+                            local sx      = obj.AbsolutePosition.X
+                            local sy      = obj.AbsolutePosition.Y + offsetY
+                            if sx >= 0 and sx <= 140 and sy >= (topBarBottom + 58) and sy <= (vpY * 0.56) then
+                                if sy < bestY then bestY = sy end
+                            end
+                        end
+                    end
+                end
+
+                return (bestY < math.huge) and bestY or math.floor(vpY * 0.375)
+            end
+
+            local function PositionQuickHudMiddle()
+                if not State.Running or not hud or not hud.Parent then return end
+                pcall(function()
+                    local cam          = Workspace.CurrentCamera or Camera
+                    local vpY          = (cam and cam.ViewportSize.Y > 0) and cam.ViewportSize.Y or 360
+                    local topInset     = GuiService:GetGuiInset()
+                    local topBarBottom = math.max(math.floor(topInset.Y), 56)
+                    local bfTopY       = math.clamp(
+                        GetBloxFruitsLeftIconsTopY(topBarBottom, vpY),
+                        topBarBottom + TOTAL_H + 8,
+                        topBarBottom + 115
+                    )
+                    hud.Position = UDim2.new(0, 12, 0, math.floor(topBarBottom + ((bfTopY - topBarBottom - TOTAL_H) * 0.5)))
+                end)
+            end
+
+            PositionQuickHudMiddle()
+            task.delay(0.6, PositionQuickHudMiddle)
+            task.delay(1.8, PositionQuickHudMiddle)
+
+            if Workspace.CurrentCamera then
+                TrackAddonConn(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(PositionQuickHudMiddle))
+            end
+        end
+    end
+end
