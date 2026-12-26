@@ -14025,3 +14025,127 @@ do
     end
 end
 -- <<<<<<<<<<<<<<<<<<<< [SECTION 13 END: GUARDED MASTER LOOPS, LOCK-SCREEN CAMERA LOCK, INPUTS & SHUTDOWN] <<<<<<<<<<<<<<<<<<<<
+-- ============================================================================
+-- [ADDON] AUTO-CENTER QUICK HUD BETWEEN ROBLOX TOPBAR & BLOX FRUITS ICONS
+-- Paste at the very bottom of the script (below SECTION 13 END)
+-- ============================================================================
+do
+    local GuiService = game:GetService("GuiService")
+    local PlayersSvc = game:GetService("Players")
+    local WorkspaceS = game:GetService("Workspace")
+    local RunSvc     = game:GetService("RunService")
+
+    local lp = PlayersSvc.LocalPlayer
+
+    local function FindHubGui()
+        local roots = {}
+        if type(gethui) == "function" then
+            local ok, h = pcall(gethui)
+            if ok and h then table.insert(roots, h) end
+        end
+        pcall(function() table.insert(roots, game:GetService("CoreGui")) end)
+        local pg = lp and lp:FindFirstChildOfClass("PlayerGui")
+        if pg then table.insert(roots, pg) end
+
+        for _, r in ipairs(roots) do
+            local hub = r:FindFirstChild("BloxFruit_PVP_Hub")
+            if hub then return hub end
+        end
+        return nil
+    end
+
+    local hubGui = FindHubGui()
+    local hud    = hubGui and hubGui:FindFirstChild("FixedQuickHUD")
+    if not hud then return end
+
+    local camBtn = hud:FindFirstChild("CameraLockButton")
+    local tpBtn  = hud:FindFirstChild("TPToTargetButton")
+
+    -- Slightly tighter vertical stack (58px total) so it fits cleanly with padding above & below
+    local BTN_H   = 27
+    local BTN_GAP = 4
+    local TOTAL_H = (BTN_H * 2) + BTN_GAP
+
+    if camBtn then
+        camBtn.Position = UDim2.fromOffset(0, 0)
+        camBtn.Size     = UDim2.fromOffset(104, BTN_H)
+    end
+    if tpBtn then
+        tpBtn.Position = UDim2.fromOffset(0, BTN_H + BTN_GAP)
+        tpBtn.Size     = UDim2.fromOffset(104, BTN_H)
+    end
+    hud.Size = UDim2.fromOffset(104, TOTAL_H)
+
+    local function GetBloxFruitsLeftIconsTopY(topBarBottom, vpY)
+        local pg = lp and lp:FindFirstChildOfClass("PlayerGui")
+        if not pg then return math.floor(vpY * 0.375) end
+
+        local mainGui = pg:FindFirstChild("Main") or pg:FindFirstChild("Main (minimal)")
+        if not mainGui then return math.floor(vpY * 0.375) end
+
+        local bestY = math.huge
+        for _, obj in ipairs(mainGui:GetDescendants()) do
+            if obj:IsA("GuiButton") and obj.Visible then
+                local sz = obj.AbsoluteSize
+                if sz.X >= 18 and sz.X <= 72 and sz.Y >= 18 and sz.Y <= 72 then
+                    local sg      = obj:FindFirstAncestorOfClass("ScreenGui")
+                    local offsetY = (sg and sg.IgnoreGuiInset) and 0 or topBarBottom
+                    local sx      = obj.AbsolutePosition.X
+                    local sy      = obj.AbsolutePosition.Y + offsetY
+                    if sx >= 0 and sx <= 140 and sy >= (topBarBottom + 58) and sy <= (vpY * 0.56) then
+                        if sy < bestY then
+                            bestY = sy
+                        end
+                    end
+                end
+            end
+        end
+
+        if bestY < math.huge then
+            return bestY
+        end
+        return math.floor(vpY * 0.375)
+    end
+
+    local function PositionQuickHudMiddle()
+        if not hud or not hud.Parent then return end
+        pcall(function()
+            local cam = WorkspaceS.CurrentCamera
+            local vpY = (cam and cam.ViewportSize.Y > 0) and cam.ViewportSize.Y or 360
+
+            local topInset     = GuiService:GetGuiInset()
+            local topBarBottom = math.max(math.floor(topInset.Y), 56)
+            local bfTopY       = math.clamp(
+                GetBloxFruitsLeftIconsTopY(topBarBottom, vpY),
+                topBarBottom + TOTAL_H + 8,
+                topBarBottom + 115
+            )
+
+            -- Dead-center between Roblox top-left icons and Blox Fruits left buttons
+            local targetY = math.floor(topBarBottom + ((bfTopY - topBarBottom - TOTAL_H) * 0.5))
+            hud.Position  = UDim2.new(0, 12, 0, targetY)
+        end)
+    end
+
+    PositionQuickHudMiddle()
+    task.delay(0.6, PositionQuickHudMiddle)
+    task.delay(1.8, PositionQuickHudMiddle)
+
+    local vpConn
+    local cam = WorkspaceS.CurrentCamera
+    if cam then
+        vpConn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+            if not hud or not hud.Parent then
+                if vpConn then vpConn:Disconnect(); vpConn = nil end
+                return
+            end
+            PositionQuickHudMiddle()
+        end)
+        hud.AncestryChanged:Connect(function(_, parent)
+            if not parent and vpConn then
+                vpConn:Disconnect()
+                vpConn = nil
+            end
+        end)
+    end
+end
